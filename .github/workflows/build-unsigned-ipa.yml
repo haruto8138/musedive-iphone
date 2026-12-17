@@ -1,0 +1,49 @@
+# MuseDive (AdvPilot) unsigned IPA build for SideStore/AltStore re-signing.
+name: build-unsigned-ipa
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/build-unsigned-ipa.yml"
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show Xcode versions
+        run: |
+          ls /Applications | grep -i xcode || true
+          LATEST=$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$LATEST" ]; then sudo xcode-select -s "$LATEST/Contents/Developer"; fi
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Fetch MusePixel source (pinned, SHA-checked by the script)
+        run: bash Scripts/fetch-muse-pixel.sh
+
+      - name: Build unsigned
+        run: |
+          set -o pipefail
+          xcodebuild -project AdvPilot.xcodeproj -scheme AdvPilot \
+            -configuration Release -destination generic/platform=iOS \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build | tee build.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true
+          test -d build/Build/Products/Release-iphoneos/AdvPilot.app
+          test -d build/Build/Products/Release-iphoneos/AdvPilot.app/PlugIns/AgentFlickKeyboard.appex
+
+      - name: Package IPA
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/AdvPilot.app Payload/
+          zip -qry MuseDive-unsigned.ipa Payload
+          ls -lh MuseDive-unsigned.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MuseDive-unsigned-ipa
+          path: MuseDive-unsigned.ipa
+          if-no-files-found: error
